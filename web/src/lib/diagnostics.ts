@@ -139,6 +139,14 @@ export interface StreamCapability {
 	reason?: string;
 }
 
+export interface UsbDacStatus {
+	name: string;
+	card_id: string;
+	usb_id: string;
+	channels: number;
+	onboard: boolean; // false: external card cabled to the RCA jacks
+}
+
 export interface HardwareStatus {
 	detected: boolean;
 	mock: boolean;
@@ -151,6 +159,7 @@ export interface HardwareStatus {
 	display: string;
 	firmware_version: string;
 	physical_outputs: number[];
+	usb_dac?: UsbDacStatus; // sound card feeding sources 2-4; absent when none
 	units: UnitStatus[];
 	stream_support: StreamCapability[];
 }
