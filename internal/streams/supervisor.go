@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -39,6 +40,16 @@ type Supervisor struct {
 	// missing), not when Stop or ctx ends it. It must not call Stop or Start
 	// on this Supervisor.
 	onGiveUp func(reason string)
+
+	// onFailing, if set, is called once when the process has failed maxFails
+	// times in a row or cannot be started, whether or not the supervisor keeps
+	// retrying. onRecovered is called when a process reported as failing has
+	// stayed up for fastFailSec. Both run in the supervision goroutine and must
+	// not call Stop or Start on this Supervisor.
+	onFailing   func(reason string)
+	onRecovered func()
+	failing     bool   // onFailing was called; supervision goroutine only
+	lastReason  string // why the last run failed; supervision goroutine only
 
 	// sleepHook, if set, is told about every backoff sleep (tests).
 	sleepHook func(time.Duration)
@@ -173,7 +184,7 @@ func (s *Supervisor) supervise(ctx context.Context) {
 				s.giveUpFailing(fails)
 				return
 			}
-			if s.failCount == s.maxFails {
+			if s.failCount == s.maxFails && !s.failing {
 				slog.Warn("supervisor: still failing, will keep retrying",
 					"name", s.name, "fails", s.failCount, "max_backoff", s.maxBackoff)
 			}
@@ -204,10 +215,12 @@ func (s *Supervisor) supervise(ctx context.Context) {
 				// One ERROR per event: when a hook handles the give-up it
 				// logs the outcome itself.
 				s.logGiveUp("supervisor: binary not found, giving up", "cmd", cmd.Path, "err", err)
+				s.reportFailing(fmt.Sprintf("%s is not installed", filepath.Base(cmd.Path)))
 				s.giveUp(fmt.Sprintf("%s not found", cmd.Path))
 				return
 			}
 			slog.Error("supervisor: failed to start process", "name", s.name, "err", err)
+			s.lastReason = err.Error()
 			// Count as a fast-fail
 			s.mu.Lock()
 			s.failCount++
@@ -218,7 +231,11 @@ func (s *Supervisor) supervise(ctx context.Context) {
 				s.giveUpFailing(fails)
 				return
 			}
+			fails := s.failCount
 			s.mu.Unlock()
+			if fails >= s.maxFails {
+				s.reportFailing(s.failureReason(fails))
+			}
 			s.sleepOrStop(ctx, backoff)
 			continue
 		}
@@ -249,6 +266,11 @@ func (s *Supervisor) supervise(ctx context.Context) {
 				healthTick = nil
 			}
 		}
+		var recovered <-chan time.Time
+		settle := time.Duration(s.fastFailSec * float64(time.Second))
+		if s.failing {
+			recovered = time.After(settle)
+		}
 		// unhealthy: killed by the health check without ever having passed it,
 		// i.e. the process never did its job this run.
 		unhealthy := false
@@ -261,6 +283,17 @@ func (s *Supervisor) supervise(ctx context.Context) {
 			select {
 			case exitErr = <-exitCh:
 				break wait
+			case <-recovered:
+				recovered = nil
+				if s.healthCheck != nil && s.healthCheck() != nil {
+					recovered = time.After(settle) // up but not doing its job yet
+					continue
+				}
+				s.failing = false
+				slog.Info("supervisor: recovered", "name", s.name, "pid", pid)
+				if s.onRecovered != nil {
+					s.onRecovered()
+				}
 			case <-healthTick:
 				if time.Since(startTime) < s.healthGrace {
 					continue
@@ -278,6 +311,7 @@ func (s *Supervisor) supervise(ctx context.Context) {
 				slog.Warn("supervisor: process alive but unhealthy, killing it to restart",
 					"name", s.name, "pid", pid, "reason", err, "running_for", time.Since(startTime).Round(time.Second))
 				unhealthy = !sawHealthy
+				s.lastReason = err.Error()
 				stopHealth()
 				s.killProcess(pid)
 			case <-s.stopCh:
@@ -313,6 +347,9 @@ func (s *Supervisor) supervise(ctx context.Context) {
 		elapsed := time.Since(startTime)
 		if stderrLog != nil {
 			stderrLog.Close()
+			if r := stderrLog.Reason(); r != "" {
+				s.lastReason = r
+			}
 		}
 		slog.Info("supervisor: process exited", "name", s.name, "pid", pid, "elapsed", elapsed, "err", exitErr)
 
@@ -351,7 +388,11 @@ func (s *Supervisor) supervise(ctx context.Context) {
 		}
 
 		backoff := s.backoff
+		fails := s.failCount
 		s.mu.Unlock()
+		if fails >= s.maxFails {
+			s.reportFailing(s.failureReason(fails))
+		}
 
 		// Wait before restarting
 		if backoff > 0 {
@@ -366,8 +407,32 @@ func (s *Supervisor) exhausted() (fails int, done bool) {
 	return s.failCount, !s.retryForever && s.failCount >= s.maxFails
 }
 
+// failureReason describes a run of failures for people, with the child's own
+// explanation when it gave one.
+func (s *Supervisor) failureReason(fails int) string {
+	msg := fmt.Sprintf("stopped %d times in a row", fails)
+	if r := []rune(s.lastReason); len(r) > 200 {
+		return msg + ": " + string(r[:200]) + "…"
+	} else if len(r) > 0 {
+		return msg + ": " + s.lastReason
+	}
+	return msg
+}
+
+// reportFailing calls onFailing once per run of failures.
+func (s *Supervisor) reportFailing(reason string) {
+	if s.failing {
+		return
+	}
+	s.failing = true
+	if s.onFailing != nil {
+		s.onFailing(reason)
+	}
+}
+
 // giveUpFailing ends supervision after too many fast failures.
 func (s *Supervisor) giveUpFailing(fails int) {
+	s.reportFailing(s.failureReason(fails))
 	s.logGiveUp("supervisor giving up after too many fast-fails", "fails", fails)
 	s.giveUp(fmt.Sprintf("exited or failed its health check %d times in a row", fails))
 }

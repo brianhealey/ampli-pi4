@@ -784,8 +784,8 @@ func TestInternetRadioStream_Basics(t *testing.T) {
 	if s.Type() != "internet_radio" {
 		t.Errorf("Type() = %q, want internet_radio", s.Type())
 	}
-	if !s.IsPersistent() {
-		t.Error("InternetRadio should be persistent")
+	if s.IsPersistent() {
+		t.Error("InternetRadio should not be persistent")
 	}
 
 	// Info before activation returns zero value
@@ -1134,10 +1134,9 @@ func TestManager_PersistentStreamActivatedOnSync(t *testing.T) {
 	m := NewManager(dir, nil)
 	ctx := context.Background()
 
-	// internet_radio is persistent — should be activated immediately
+	// airplay is persistent — should be activated immediately
 	modelStreams := []models.Stream{
-		{ID: 100, Name: "BBC", Type: "internet_radio",
-			Config: map[string]interface{}{"url": "http://example.com"}},
+		{ID: 100, Name: "BBC", Type: "airplay"},
 	}
 	sources := []models.Source{{ID: 0, Input: ""}}
 
@@ -1145,7 +1144,7 @@ func TestManager_PersistentStreamActivatedOnSync(t *testing.T) {
 		t.Fatalf("Sync() error: %v", err)
 	}
 
-	// Give supervisor time to attempt starting (will fail since vlc isn't present in CI,
+	// Give supervisor time to attempt starting (will fail since shairport-sync isn't present in CI,
 	// but the Activate() method and vsrc allocation should have run)
 	time.Sleep(100 * time.Millisecond)
 
@@ -1157,7 +1156,7 @@ func TestManager_PersistentStreamActivatedOnSync(t *testing.T) {
 		t.Fatal("stream 100 not found")
 	}
 	if !state.Active {
-		t.Log("stream not active (vlc may not be installed — acceptable in CI)")
+		t.Log("stream not active (shairport-sync may not be installed — acceptable in CI)")
 	}
 }
 

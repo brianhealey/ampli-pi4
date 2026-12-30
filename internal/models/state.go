@@ -12,6 +12,10 @@ type Source struct {
 	// Derived from the detected hardware at startup (any persisted value is
 	// overwritten); never set by clients.
 	HasDAC *bool `json:"has_dac,omitempty"`
+	// DACOnRCA is true when this source's DAC is an external USB sound card
+	// cabled to its RCA jack, so the jack is not free for other equipment.
+	// Derived from the detected hardware at startup, like HasDAC.
+	DACOnRCA bool `json:"dac_on_rca,omitempty"`
 	// EQ is the parametric EQ for digital streams on this source. Omitted when
 	// never configured, which means no EQ at all.
 	EQ *SourceEQ `json:"eq,omitempty"`
@@ -55,6 +59,8 @@ type StreamInfo struct {
 	Station  string `json:"station,omitempty"`
 	ImageURL string `json:"img_url,omitempty"`
 	Rating   *int   `json:"rating,omitempty"`
+	// Error says why the stream is not working, when State is "error".
+	Error string `json:"error,omitempty"`
 }
 
 // Stream is a configured audio source (Pandora, AirPlay, etc.)

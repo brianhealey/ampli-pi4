@@ -41,6 +41,11 @@ func (c *Controller) HardwareStatus(ctx context.Context) models.HardwareStatus {
 	status.Display = p.Display.String()
 	status.FirmwareVersion = p.FirmwareVersion
 	status.PhysicalOutputs = p.AvailablePhysicalOutputs
+	if d := p.USBDAC; d != nil {
+		status.USBDAC = &models.USBDACStatus{
+			Name: d.Name, CardID: d.CardID, USBID: d.USBID, Channels: d.Channels, Onboard: d.Onboard,
+		}
+	}
 	status.StreamSupport = streamCapabilities(p.Streams)
 
 	for _, unit := range p.Units {

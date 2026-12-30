@@ -107,6 +107,7 @@ type SubprocStream struct {
 	newBridge bridgeFactory // nil: alsaloop
 	vsrc      int
 	configDir string
+	status    func(models.StreamInfo) // nil: not reported
 
 	mu   sync.RWMutex
 	info models.StreamInfo
@@ -118,7 +119,13 @@ type SubprocStream struct {
 func (ss *SubprocStream) activateBase(ctx context.Context, vsrc int, configDir string) error {
 	ss.vsrc = vsrc
 	ss.configDir = configDir
+	initial := ss.getInfo()
+	ss.reportInfo(initial)
 	if ss.sup != nil {
+		ss.sup.onFailing = func(reason string) {
+			ss.reportInfo(models.StreamInfo{Name: initial.Name, State: StateError, Error: reason})
+		}
+		ss.sup.onRecovered = func() { ss.reportInfo(initial) }
 		if err := ss.sup.Start(ctx); err != nil {
 			return fmt.Errorf("supervisor start: %w", err)
 		}
@@ -158,6 +165,26 @@ func (ss *SubprocStream) connectBase(ctx context.Context, physSrc int) error {
 	}
 	ss.loop = loop
 	return ss.loop.Start(ctx)
+}
+
+// StateError is the StreamInfo state of a stream that is not working;
+// StreamInfo.Error then says why.
+const StateError = "error"
+
+// statusSetter is implemented by streams that report their own state changes
+// (started, failing, recovered) in addition to playback metadata.
+type statusSetter interface {
+	setStatusFunc(f func(models.StreamInfo))
+}
+
+func (ss *SubprocStream) setStatusFunc(f func(models.StreamInfo)) { ss.status = f }
+
+// reportInfo stores info and passes it on to the controller.
+func (ss *SubprocStream) reportInfo(info models.StreamInfo) {
+	ss.setInfo(info)
+	if ss.status != nil {
+		ss.status(info)
+	}
 }
 
 func (ss *SubprocStream) setBridgeFactory(f bridgeFactory) { ss.newBridge = f }

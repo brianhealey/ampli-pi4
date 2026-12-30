@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -126,7 +127,8 @@ func main() {
 		if !*mock {
 			// The mock profile claims a DAC on every source. On a real unit the
 			// DACs that actually exist decide where digital streams can play.
-			profile.AvailablePhysicalOutputs = hardware.DetectPhysicalOutputs()
+			profile.USBDAC = hardware.DetectUSBDAC()
+			profile.AvailablePhysicalOutputs = hardware.PhysicalOutputs(profile.USBDAC)
 			profile.EQBinary = hardware.DetectEQBinary()
 		}
 	}
@@ -158,14 +160,19 @@ func main() {
 
 	// Configure physical outputs availability from hardware profile
 	streams.SetAvailablePhysicalOutputs(profile.AvailablePhysicalOutputs)
+	if d := profile.USBDAC; d != nil {
+		if err := streams.SetUSBDAC(d.CardID, !d.Onboard); err != nil {
+			slog.Error("cannot select the USB sound card", "card", d.CardID, "err", err)
+		}
+	}
 
 	// ctrlRef is used by the stream metadata callback to forward updates.
-	// It is set after controller creation; callbacks only fire during stream
-	// activity which happens after initialization.
-	var ctrlRef *controller.Controller
+	// It is set after controller creation; streams start during it, so reports
+	// made before then are picked up by RefreshStreamInfo below.
+	var ctrlRef atomic.Pointer[controller.Controller]
 	streamMgr := streams.NewManager(streamsConfigDir, func(id int, info models.StreamInfo) {
-		if ctrlRef != nil {
-			ctrlRef.UpdateStreamInfo(id, info)
+		if c := ctrlRef.Load(); c != nil {
+			c.UpdateStreamInfo(id, info)
 		}
 	})
 
@@ -180,7 +187,8 @@ func main() {
 		slog.Error("controller initialization failed", "err", err)
 		os.Exit(1)
 	}
-	ctrlRef = ctrl // safe: controller is initialized before any stream callbacks fire
+	ctrlRef.Store(ctrl)
+	ctrl.RefreshStreamInfo()
 
 	// Auth service
 	authSvc, err := auth.NewService(*cfgDir)

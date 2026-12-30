@@ -310,6 +310,9 @@ func (m *Manager) Sync(ctx context.Context, modelStreams []models.Stream, source
 			if bs, ok := streamer.(bridgeSetter); ok {
 				bs.setBridgeFactory(m.newBridge)
 			}
+			if ss, ok := streamer.(statusSetter); ok && streamOnChange != nil {
+				ss.setStatusFunc(streamOnChange)
+			}
 			state := &StreamState{
 				Streamer:  streamer,
 				StreamID:  id,

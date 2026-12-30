@@ -35,9 +35,9 @@ func (s *BluetoothStream) Activate(ctx context.Context, vsrc int, configDir stri
 
 	s.sup = NewSupervisor("bluetooth/"+s.name, func() *exec.Cmd {
 		cmd := exec.Command(findBinary("bluealsa-aplay"),
-			"--profile=a2dp",
-			"-D", "bluealsa",
-			device,
+			// A2DP is the default profile. A bare argument would be taken as
+			// the Bluetooth address to accept, not as the output device.
+			"--pcm="+device,
 		)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		return cmd

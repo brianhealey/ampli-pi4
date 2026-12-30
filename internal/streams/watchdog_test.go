@@ -328,8 +328,7 @@ func TestManager_VSRCAssignmentFollowsStreamIDOrder(t *testing.T) {
 
 	var streams []models.Stream
 	for _, id := range ids {
-		streams = append(streams, models.Stream{ID: id, Name: "Radio" + strconv.Itoa(id), Type: "internet_radio",
-			Config: map[string]interface{}{"url": "http://example.com/" + strconv.Itoa(id)}})
+		streams = append(streams, models.Stream{ID: id, Name: "Player" + strconv.Itoa(id), Type: "lms"})
 	}
 
 	// Map iteration order is random; repeat so an order dependence shows up.

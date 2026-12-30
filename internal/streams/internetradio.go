@@ -23,10 +23,12 @@ type InternetRadioStream struct {
 
 // NewInternetRadioStream creates a new internet radio stream.
 func NewInternetRadioStream(name, url string) *InternetRadioStream {
-	return &InternetRadioStream{
+	s := &InternetRadioStream{
 		url:  url,
 		name: name,
 	}
+	s.setInfo(models.StreamInfo{Name: name, State: "stopped"})
+	return s
 }
 
 // Activate creates the config dir and starts VLC.
@@ -72,7 +74,9 @@ func (s *InternetRadioStream) Activate(ctx context.Context, vsrc int, configDir 
 
 func (s *InternetRadioStream) Deactivate(ctx context.Context) error {
 	slog.Info("internet_radio: deactivating", "name", s.name)
-	return s.deactivateBase(ctx)
+	err := s.deactivateBase(ctx)
+	s.reportInfo(models.StreamInfo{Name: s.name, State: "stopped"})
+	return err
 }
 
 func (s *InternetRadioStream) Connect(ctx context.Context, physSrc int) error {
@@ -92,5 +96,7 @@ func (s *InternetRadioStream) Info() models.StreamInfo {
 	return s.getInfo()
 }
 
-func (s *InternetRadioStream) IsPersistent() bool { return true }
+// Not persistent: a station has nothing to advertise, so it only streams (and
+// uses bandwidth) while a source has it selected.
+func (s *InternetRadioStream) IsPersistent() bool { return false }
 func (s *InternetRadioStream) Type() string        { return "internet_radio" }

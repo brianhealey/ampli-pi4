@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"strings"
 	"time"
 )
 
@@ -130,10 +129,13 @@ type HardwareProfile struct {
 
 	// AvailablePhysicalOutputs lists which ALSA physical output devices (ch0-ch3) exist.
 	// ch0 = HiFiBerry DAC (always present on main unit)
-	// ch1-ch3 = USB 8-channel DAC (AmpliPi v2 only)
+	// ch1-ch3 = USB 8-channel DAC (onboard on AmpliPi v2, or an external card)
 	// Older hardware: [0] only
 	// Newer hardware with USB DAC: [0, 1, 2, 3]
 	AvailablePhysicalOutputs []int
+
+	// USBDAC is the sound card behind sources 1-3, or nil.
+	USBDAC *USBDAC
 
 	// EQBinary is the CamillaDSP binary used for per-source EQ, or "" when it
 	// is not installed (EQ settings are then stored but not applied).
@@ -201,6 +203,13 @@ func (p *HardwareProfile) SourceHasDAC(src int) bool {
 		return true
 	}
 	return p.PhysicalOutputAvailable(src)
+}
+
+// SourceDACOnRCA reports whether the DAC of source src is an external USB card
+// cabled to that source's RCA jack. The preamp must then select the analog
+// input to hear a digital stream on it.
+func (p *HardwareProfile) SourceDACOnRCA(src int) bool {
+	return p != nil && p.USBDAC != nil && !p.USBDAC.Onboard && src >= 1 && src <= 3
 }
 
 // DigitalSources returns the sources that have a DAC, in ascending order.
@@ -288,7 +297,8 @@ func Detect(ctx context.Context, drv Driver) (*HardwareProfile, error) {
 	p.Streams = detectStreamCapabilities()
 
 	// Physical output detection
-	p.AvailablePhysicalOutputs = DetectPhysicalOutputs()
+	p.USBDAC = DetectUSBDAC()
+	p.AvailablePhysicalOutputs = PhysicalOutputs(p.USBDAC)
 
 	// Per-source EQ (CamillaDSP)
 	p.EQBinary = DetectEQBinary()
@@ -437,35 +447,17 @@ func detectEQBinary(lookPath func(string) (string, error), fallback string) stri
 	return ""
 }
 
-// DetectPhysicalOutputs probes which ALSA physical output devices (ch0-ch3) exist.
-// Returns a list of available physical source indices.
-//
-// Hardware variants:
-//   - Older AmpliPi: only ch0 (HiFiBerry DAC) → [0]
-//   - AmpliPi v2 with USB DAC: ch0-ch3 → [0, 1, 2, 3]
-//
-// Detection method: Check if ALSA card "cmedia8chint" exists in /proc/asound/cards.
-// If present, ch1-ch3 are available. ch0 (HiFiBerry) is always available on main unit.
-func DetectPhysicalOutputs() []int {
-	// ch0 (HiFiBerry DAC) is always available if main unit is present
-	available := []int{0}
-
-	// Check if USB 8-channel DAC (cmedia8chint) is present
-	cardsData, err := os.ReadFile("/proc/asound/cards")
-	if err != nil {
-		slog.Debug("DetectPhysicalOutputs: cannot read /proc/asound/cards", "err", err)
-		return available
+// PhysicalOutputs lists the sources that have a DAC: source 0 always (the
+// HiFiBerry-compatible DAC on the main unit), sources 1-3 with a USB DAC.
+func PhysicalOutputs(dac *USBDAC) []int {
+	if dac == nil {
+		slog.Info("no USB sound card with 8 channels detected: only source 0 has a DAC")
+		return []int{0}
 	}
-
-	if strings.Contains(string(cardsData), "cmedia8chint") {
-		slog.Info("DetectPhysicalOutputs: USB 8-channel DAC detected (cm edia8chint)")
-		// USB DAC provides ch1, ch2, ch3
-		available = append(available, 1, 2, 3)
-	} else {
-		slog.Info("DetectPhysicalOutputs: no USB DAC detected, only ch0 (HiFiBerry) available")
-	}
-
-	return available
+	slog.Info("USB sound card detected: sources 1-3 have a DAC",
+		"card", dac.CardID, "name", dac.Name, "usb_id", dac.USBID,
+		"channels", dac.Channels, "onboard", dac.Onboard)
+	return []int{0, 1, 2, 3}
 }
 
 // MockProfile returns a realistic main-unit hardware profile for development and testing.

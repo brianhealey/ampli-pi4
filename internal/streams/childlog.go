@@ -45,6 +45,8 @@ type childLogWriter struct {
 	windowStart time.Time
 	inWindow    int
 	suppressed  int
+	firstErr    string // first line that looks like an error
+	last        string // last non-empty line
 }
 
 func newChildLogWriter(name string) *childLogWriter {
@@ -91,6 +93,10 @@ func (w *childLogWriter) emit(line []byte) {
 	if len(line) == 0 {
 		return
 	}
+	w.last = string(line)
+	if w.firstErr == "" && errorLine.Match(line) {
+		w.firstErr = w.last
+	}
 	now := w.now()
 	if w.windowStart.IsZero() || now.Sub(w.windowStart) >= childLogWindow {
 		w.flushSuppressed()
@@ -103,6 +109,21 @@ func (w *childLogWriter) emit(line []byte) {
 	}
 	w.inWindow++
 	w.log("supervisor: child stderr", "name", w.name, "line", string(line))
+}
+
+// errorLine matches output that explains a failure. A failing child often
+// prints the cause first and generic cleanup noise after it.
+var errorLine = regexp.MustCompile(`(?i)\b(fatal|error)\b`)
+
+// Reason returns the line that best explains why the child exited: the first
+// error it printed, else its last line, else "".
+func (w *childLogWriter) Reason() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.firstErr != "" {
+		return w.firstErr
+	}
+	return w.last
 }
 
 // flushSuppressed reports lines dropped in the current window. Caller holds w.mu.
