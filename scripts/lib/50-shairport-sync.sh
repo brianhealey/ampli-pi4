@@ -9,7 +9,9 @@
 #
 # shairport-sync build flags:
 #   --with-alsa --with-avahi --with-ssl=openssl --with-soxr
-#   --with-airplay-2 --sysconfdir=/etc --with-systemd
+#   --with-airplay-2 --with-ffmpeg --sysconfdir=/etc
+# 5.6 or later is required: earlier versions ignore the port setting for
+# AirPlay 2, so only one receiver could run. nqptp 1.2.9+ goes with it.
 # Pi 4 optimised: CFLAGS=$MARCH_FLAGS
 
 set -euo pipefail
@@ -36,6 +38,8 @@ else
     make -j"$CORES"
     make install
     write_installed_version "nqptp" "$_nqptp_latest"
+    systemctl daemon-reload
+    systemctl try-restart nqptp || warn "nqptp restart failed — will retry after reboot"
     record_done "nqptp ${_nqptp_latest}"
 fi
 
@@ -84,8 +88,8 @@ else
         --with-ssl=openssl \
         --with-soxr \
         --with-airplay-2 \
+        --with-ffmpeg \
         --sysconfdir=/etc \
-        --with-systemd \
         --prefix="$INSTALL_PREFIX"
 
     make -j"$CORES"
@@ -96,79 +100,19 @@ else
     record_done "shairport-sync ${_latest_tag}"
 fi
 
-# ── Default config (never overwrite existing) ─────────────────────────────────
-step "shairport-sync default config"
-if [[ -f "$_conf" ]]; then
-    skip "$_conf (already exists)"
-    record_skip "shairport-sync.conf"
-else
-    cat > "$_conf" <<'EOF'
-// AmpliPi shairport-sync configuration
-// See: https://github.com/mikebrady/shairport-sync/blob/master/CONFIGURATION%20REFERENCE.md
-general = {
-  name = "AmpliPi";
-  port = 5000;
-  drift_tolerance_in_seconds = 0.002;
-  resync_threshold_in_seconds = 0.05;
-  log_verbosity = 0;
-};
-alsa = {
-  output_device = "lb0";
-  mixer_control_name = "Master";
-};
-EOF
-    log "wrote $_conf"
-    record_done "shairport-sync.conf"
-fi
-
-# ── Create user ───────────────────────────────────────────────────────────────
-step "shairport-sync user"
-if ! id shairport-sync >/dev/null 2>&1; then
-    useradd -r -M -g audio -s /usr/sbin/nologin shairport-sync
-    log "created shairport-sync user"
-    record_done "shairport-sync user"
-else
-    skip "shairport-sync user exists"
-    record_skip "shairport-sync user"
-fi
-
-# ── Install systemd service ───────────────────────────────────────────────────
-step "shairport-sync systemd service"
-
-_svc="/lib/systemd/system/shairport-sync.service"
-if [[ ! -f "$_svc" ]]; then
-    cat > "$_svc" <<'EOF'
-[Unit]
-Description=Shairport Sync - AirPlay Audio Receiver
-After=sound.target
-Wants=network-online.target
-After=network.target network-online.target
-After=avahi-daemon.service
-Requires=avahi-daemon.service
-StartLimitIntervalSec=300
-StartLimitBurst=5
-
-[Service]
-ExecStart=/usr/local/bin/shairport-sync --log-to-syslog
-User=shairport-sync
-Group=audio
-LimitRTPRIO=5
-Restart=on-failure
-RestartSec=5s
-
-[Install]
-WantedBy=multi-user.target
-EOF
-    log "installed $_svc"
-    record_done "shairport-sync.service file"
-fi
-
-if systemctl is-enabled --quiet shairport-sync 2>/dev/null; then
-    skip "shairport-sync.service (already enabled)"
-    record_skip "shairport-sync.service"
-else
+# ── No system-wide receiver ──────────────────────────────────────────────────
+# The amplipi daemon runs one shairport-sync per AirPlay stream, each with its
+# own name and port. A system-wide instance would advertise an extra receiver
+# that plays straight into source 0, past the daemon.
+step "shairport-sync system service"
+if systemctl cat shairport-sync.service &>/dev/null; then
+    systemctl disable --now shairport-sync.service &>/dev/null || true
+    # Written by earlier versions of this script (or by make install).
+    rm -f /lib/systemd/system/shairport-sync.service
     systemctl daemon-reload
-    systemctl enable shairport-sync
-    log "shairport-sync.service enabled"
-    record_done "shairport-sync.service"
+    log "removed shairport-sync.service (the daemon runs the receivers)"
+    record_done "remove shairport-sync.service"
+else
+    skip "no shairport-sync.service"
+    record_skip "shairport-sync.service"
 fi

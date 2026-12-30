@@ -3,9 +3,9 @@
 # Sourced by setup.sh. Requires common.sh to be sourced first.
 #
 # - Installs Go if missing
-# - Builds cmd/amplipi/... and cmd/amplipi-update/... (if present)
+# - Builds cmd/amplipi/... and cmd/amplipi-display/...
 # - Installs systemd unit files from scripts/configs/
-# - Enables (but does NOT start) amplipi.service and amplipi-update.service
+# - Enables (but does NOT start) amplipi.service and amplipi-display.service
 
 set -euo pipefail
 
@@ -99,15 +99,15 @@ cd "$_repo_root"
 log "amplipi installed to $_bin_dst"
 record_done "amplipi binary"
 
-# ── Build amplipi-update (if present) ────────────────────────────────────────
-if [[ -d "$_repo_root/cmd/amplipi-update" ]] && [[ -n "$(find "$_repo_root/cmd/amplipi-update" -name '*.go' -print -quit)" ]]; then
-    step "Building amplipi-update binary"
-    _update_bin_dst="$INSTALL_PREFIX/bin/amplipi-update"
-    "$_go_bin" build -ldflags="-s -w" -o "$_update_bin_dst" ./cmd/amplipi-update/...
-    log "amplipi-update installed to $_update_bin_dst"
-    record_done "amplipi-update binary"
-else
-    log "cmd/amplipi-update not found or empty — skipping (add later)"
+# ── Remove the updater unit ──────────────────────────────────────────────────
+# Earlier versions enabled amplipi-update.service although no such program was
+# ever built, so systemd restarted it every 10 seconds forever.
+if [[ -f /etc/systemd/system/amplipi-update.service ]] && [[ ! -x "$INSTALL_PREFIX/bin/amplipi-update" ]]; then
+    systemctl disable --now amplipi-update.service &>/dev/null || true
+    rm -f /etc/systemd/system/amplipi-update.service
+    systemctl daemon-reload
+    log "removed amplipi-update.service (its program does not exist)"
+    record_done "remove amplipi-update.service"
 fi
 
 # ── Build amplipi-display ─────────────────────────────────────────────────────
@@ -207,7 +207,7 @@ fi
 
 # ── Enable services (do NOT start — user controls that) ──────────────────────
 step "Enable systemd services (without starting)"
-for _svc in amplipi.service amplipi-update.service amplipi-display.service; do
+for _svc in amplipi.service amplipi-display.service; do
     if [[ ! -f "$_unit_dir/$_svc" ]]; then
         warn "$_svc not installed — skipping enable"
         continue

@@ -12,7 +12,9 @@
 #   - ch0  = HiFiBerry DAC (card sndrpihifiberry) — main audio output
 #   - lb0-lb5 = write (playback dmix) side of each loopback — streams write here
 #   - lb0c-lb5c = capture side of each loopback — Go code reads from here for routing
-#   - ch1-ch3 = USB 8-ch DAC (CM6206, card cmedia8chint) — optional, gracefully absent
+#   - ch1-ch3 = onboard USB 8-ch DAC (CM6206) — optional, gracefully absent
+#   - xch1-xch3 = external 7.1 USB sound card cabled to RCA inputs 2-4
+#   - the daemon names the USB card in $AMPLIPI_USB_DAC (see internal/hardware/usbdac.go)
 
 set -euo pipefail
 
@@ -32,6 +34,17 @@ else
     ensure_line_in_file "snd-aloop" "$_modload_conf"
     log "snd-aloop added to $_modload_conf"
     record_done "snd-aloop modules-load"
+fi
+
+# ── USB sound card driver ─────────────────────────────────────────────────────
+# snd-usb-audio is the driver for the onboard CM6206 and for external cards. It
+# ships with the kernel; loading it early means the card is ready before the
+# daemon looks for it.
+if modinfo snd-usb-audio &>/dev/null; then
+    ensure_line_in_file "snd-usb-audio" "$_modload_conf"
+    record_done "snd-usb-audio modules-load"
+else
+    warn "this kernel has no snd-usb-audio driver — USB sound cards will not work"
 fi
 
 # ── snd-aloop module options ──────────────────────────────────────────────────
@@ -100,7 +113,7 @@ pcm.ch0_softvol {
     type            softvol
     slave.pcm       "ch0_dmix"
     control.name    "Ch0 Volume"
-    control.card    0
+    control.card    "sndrpihifiberry"
     max_dB          -7.1
     resolution      256
 }
@@ -127,12 +140,12 @@ ctl.ch0 {
 # Gracefully absent if no USB DAC is connected.
 pcm.usb71 {
     type            hw
-    card            cmedia8chint
+    card { @func getenv vars [ AMPLIPI_USB_DAC ] default "cmedia8chint" }
 }
 
 ctl.usb71 {
     type            hw
-    card            cmedia8chint
+    card { @func getenv vars [ AMPLIPI_USB_DAC ] default "cmedia8chint" }
 }
 
 pcm.dmixer {
@@ -181,6 +194,47 @@ pcm.ch3 {
         slave.channels  8
         ttable.0.4      0.64
         ttable.1.5      0.64
+    }
+    slave.channels      2
+}
+
+# ── External 7.1 USB sound card, cabled to the RCA jacks ─────────────────────
+# Front -> source 1 (RCA 2), rear -> source 2 (RCA 3), side -> source 3 (RCA 4).
+# USB channel order is FL FR FC LFE RL RR SL SR.
+# 0.35 (-9.1 dB) keeps a card with a 2 Vrms full-scale output at 0.7 Vrms, the
+# most the RCA inputs accept on preamps before Rev 4.
+pcm.xch1 {
+    type                plug
+    slave.pcm {
+        type            plug
+        slave.pcm       "dmixer"
+        slave.channels  8
+        ttable.0.0      0.35
+        ttable.1.1      0.35
+    }
+    slave.channels      2
+}
+
+pcm.xch2 {
+    type                plug
+    slave.pcm {
+        type            plug
+        slave.pcm       "dmixer"
+        slave.channels  8
+        ttable.0.4      0.35
+        ttable.1.5      0.35
+    }
+    slave.channels      2
+}
+
+pcm.xch3 {
+    type                plug
+    slave.pcm {
+        type            plug
+        slave.pcm       "dmixer"
+        slave.channels  8
+        ttable.0.6      0.35
+        ttable.1.7      0.35
     }
     slave.channels      2
 }
