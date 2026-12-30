@@ -7,6 +7,9 @@ export interface Source {
 	// false when no DAC feeds this source on this unit: only its analog RCA
 	// input can play here. Omitted when the source has a DAC.
 	has_dac?: boolean;
+	// true when an external USB sound card is cabled to this source's RCA jack,
+	// so the jack is not free for other equipment.
+	dac_on_rca?: boolean;
 	// Parametric EQ for digital streams on this source. Omitted when never set.
 	eq?: SourceEQ;
 	// Whether the EQ is being applied; only present when eq is set.
@@ -74,6 +77,7 @@ export interface StreamInfo {
 	station?: string;
 	img_url?: string;
 	rating?: number;
+	error?: string; // why the stream is not working, when state is "error"
 }
 
 export interface Stream {

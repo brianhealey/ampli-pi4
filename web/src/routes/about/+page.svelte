@@ -194,6 +194,45 @@
 			</div>
 		</section>
 
+		<!-- Sound cards -->
+		{#if hardware}
+			<section
+				class="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800"
+			>
+				<h2 class="mb-3 text-sm font-semibold text-gray-900 dark:text-white">Sound cards</h2>
+				<dl class="space-y-2 text-sm">
+					<div>
+						<dt class="text-gray-500 dark:text-gray-400">Source 1</dt>
+						<dd class="font-medium text-gray-900 dark:text-white">Built-in DAC</dd>
+					</div>
+					<div>
+						<dt class="text-gray-500 dark:text-gray-400">Sources 2–4</dt>
+						{#if hardware.usb_dac}
+							<dd class="font-medium text-gray-900 dark:text-white">
+								{hardware.usb_dac.name}
+								<span class="font-normal text-gray-500 dark:text-gray-400">
+									({hardware.usb_dac.channels} channels, USB {hardware.usb_dac.usb_id})
+								</span>
+							</dd>
+							<dd class="text-xs text-gray-500 dark:text-gray-400">
+								{hardware.usb_dac.onboard
+									? 'Built-in USB sound chip'
+									: 'External card. Front goes to RCA 2, rear to RCA 3, side to RCA 4.'}
+							</dd>
+						{:else if hardware.physical_outputs?.includes(1)}
+							<dd class="font-medium text-gray-900 dark:text-white">Available</dd>
+						{:else}
+							<dd class="font-medium text-gray-900 dark:text-white">No sound card found</dd>
+							<dd class="text-xs text-gray-500 dark:text-gray-400">
+								These sources can only play their RCA inputs. If you just plugged in a 7.1 USB sound
+								card, restart AmpliPi to detect it.
+							</dd>
+						{/if}
+					</div>
+				</dl>
+			</section>
+		{/if}
+
 		<!-- Preamp controllers -->
 		<section class="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
 			<div class="mb-4 flex items-baseline justify-between gap-3">

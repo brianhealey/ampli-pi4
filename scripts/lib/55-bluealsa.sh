@@ -20,7 +20,7 @@ log "Latest upstream tag: $_latest_tag"
 _installed_ver="$(read_installed_version "$_name")"
 
 if [[ -n "$_installed_ver" ]] && [[ "$_installed_ver" == "$_latest_tag" ]] && \
-   command -v bluealsa &>/dev/null; then
+   command -v bluealsad &>/dev/null; then
     skip "bluealsa $_installed_ver already installed"
     record_skip "bluealsa"
 else
@@ -32,12 +32,22 @@ else
     autoreconf --install --force >/dev/null 2>&1
     CFLAGS="$MARCH_FLAGS" ./configure \
         --prefix="$INSTALL_PREFIX" \
+        --sysconfdir=/etc \
+        --localstatedir=/var \
         --enable-faststream \
-        --with-libbluetooth
+        --enable-systemd \
+        --with-systemdsystemunitdir=/lib/systemd/system \
+        --with-systemdbluealsadargs="-S -p a2dp-sink"
 
     make -j"$CORES"
     make install
     log "bluealsa built and installed"
+
+    # 5.0 renamed the daemon and its D-Bus policy; drop the 4.x leftovers.
+    rm -f "$INSTALL_PREFIX/bin/bluealsa" "$INSTALL_PREFIX/bin/bluealsa-cli" \
+        /usr/share/dbus-1/system.d/bluealsa.conf /etc/dbus-1/system.d/bluealsa.conf
+    systemctl daemon-reload
+    systemctl reload dbus || true
 
     write_installed_version "$_name" "$_latest_tag"
     record_done "bluealsa ${_latest_tag}"
@@ -50,8 +60,13 @@ if systemctl is-enabled --quiet bluealsa 2>/dev/null; then
     record_skip "bluealsa.service"
 else
     systemctl daemon-reload
-    systemctl enable bluealsa 2>/dev/null || \
-        warn "bluealsa.service unit not found — it may be installed as bluez-alsa; check after reboot"
+    # The daemon runs bluealsa-aplay itself, per Bluetooth stream, so
+    # bluealsa-aplay.service stays disabled.
+    # Started by bluetooth.target, so only on units that have an adapter.
+    systemctl enable bluealsa || warn "bluealsa.service could not be enabled"
+    if [[ -d /sys/class/bluetooth ]]; then
+        systemctl start bluealsa || warn "bluealsa.service did not start"
+    fi
     log "bluealsa.service enabled"
     record_done "bluealsa.service"
 fi

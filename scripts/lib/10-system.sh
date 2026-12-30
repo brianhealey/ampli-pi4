@@ -113,11 +113,7 @@ _sudoers_content="# AmpliPi: allow pi user to manage amplipi systemd services wi
 pi ALL=(ALL) NOPASSWD: /bin/systemctl start amplipi
 pi ALL=(ALL) NOPASSWD: /bin/systemctl stop amplipi
 pi ALL=(ALL) NOPASSWD: /bin/systemctl restart amplipi
-pi ALL=(ALL) NOPASSWD: /bin/systemctl status amplipi
-pi ALL=(ALL) NOPASSWD: /bin/systemctl start amplipi-update
-pi ALL=(ALL) NOPASSWD: /bin/systemctl stop amplipi-update
-pi ALL=(ALL) NOPASSWD: /bin/systemctl restart amplipi-update
-pi ALL=(ALL) NOPASSWD: /bin/systemctl status amplipi-update"
+pi ALL=(ALL) NOPASSWD: /bin/systemctl status amplipi"
 
 if [[ -f "$_sudoers_file" ]] && [[ "$(cat "$_sudoers_file")" == "$_sudoers_content" ]]; then
     skip "sudoers (${_sudoers_file})"

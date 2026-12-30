@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"log/slog"
+	"reflect"
 	"sync"
 	"time"
 
@@ -78,6 +79,12 @@ func New(hw hardware.Driver, profile *hardware.HardwareProfile, store config.Sto
 		}
 	}
 
+	// What a stream was playing when the config was last saved says nothing
+	// about now: a player that fails to start would keep claiming "playing".
+	for i := range state.Streams {
+		state.Streams[i].Info = models.StreamInfo{}
+	}
+
 	c := &Controller{
 		state:        *state,
 		hw:           hw,
@@ -126,9 +133,33 @@ func (c *Controller) Shutdown() {
 	c.syncWg.Wait()
 }
 
+// RefreshStreamInfo copies what every stream currently reports into the state.
+// Call once the manager's reports reach UpdateStreamInfo: those made while the
+// controller was being created had nowhere to go. It must not hold c.mu while
+// calling the manager, which reports to the controller under its own lock.
+func (c *Controller) RefreshStreamInfo() {
+	if c.streams == nil {
+		return
+	}
+	for _, st := range c.State().Streams {
+		if info := c.streams.Info(st.ID); info != nil {
+			c.UpdateStreamInfo(st.ID, *info)
+		}
+	}
+}
+
 // UpdateStreamInfo updates a stream's metadata. Called by the stream Manager
 // when a stream's playback state changes.
 func (c *Controller) UpdateStreamInfo(id int, info models.StreamInfo) {
+	// Players are polled every few seconds; an unchanged report must not
+	// rewrite the config on flash and wake every subscriber.
+	c.mu.RLock()
+	st := findStream(&c.state, id)
+	unchanged := st == nil || reflect.DeepEqual(st.Info, info)
+	c.mu.RUnlock()
+	if unchanged {
+		return
+	}
 	_, _ = c.apply(func(s *models.State) error {
 		for i := range s.Streams {
 			if s.Streams[i].ID == id {
@@ -178,7 +209,7 @@ func (c *Controller) apply(fn func(*models.State) error) (models.State, error) {
 // applyStateToHW writes the complete state to the hardware driver.
 // Called at startup and after factory reset.
 func (c *Controller) applyStateToHW(ctx context.Context, state models.State) error {
-	analog := sourceAnalogFlags(&state)
+	analog := sourceAnalogFlags(&state, c.profile)
 
 	for _, unit := range c.hw.Units() {
 		if err := c.hw.SetSourceTypes(ctx, unit, analog); err != nil {

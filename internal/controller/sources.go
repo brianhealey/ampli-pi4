@@ -165,6 +165,7 @@ func enforceSourceDACs(state *models.State, profile *hardware.HardwareProfile) i
 	cleared := 0
 	for i := range state.Sources {
 		src := &state.Sources[i]
+		src.DACOnRCA = profile.SourceDACOnRCA(src.ID)
 		if profile.SourceHasDAC(src.ID) {
 			src.HasDAC = nil
 			continue
@@ -183,15 +184,17 @@ func enforceSourceDACs(state *models.State, profile *hardware.HardwareProfile) i
 }
 
 // sourceAnalogFlags derives the per-source analog/digital flags from state.
-// Index is the source ID; true means analog (RCA/Aux passthrough).
+// Index is the source ID; true means analog: an RCA/Aux passthrough, or a
+// digital stream whose DAC is an external sound card on the RCA jack.
 // This is the single source of truth for the RegSrcAD register contents — both
 // startup and runtime input changes must derive the flags the same way.
-func sourceAnalogFlags(state *models.State) [4]bool {
+func sourceAnalogFlags(state *models.State, profile *hardware.HardwareProfile) [4]bool {
 	var analog [4]bool
 	for i := range state.Sources {
 		src := &state.Sources[i]
 		if src.ID >= 0 && src.ID <= 3 {
-			analog[src.ID] = isAnalogInput(src.Input, state)
+			analog[src.ID] = isAnalogInput(src.Input, state) ||
+				(profile.SourceDACOnRCA(src.ID) && digitalStreamFor(src.Input, state) != nil)
 		}
 	}
 	return analog
@@ -199,7 +202,7 @@ func sourceAnalogFlags(state *models.State) [4]bool {
 
 // updateSourceTypeHW updates the hardware source type (analog/digital) registers.
 func (c *Controller) updateSourceTypeHW(ctx context.Context, state *models.State, _ int) error {
-	analog := sourceAnalogFlags(state)
+	analog := sourceAnalogFlags(state, c.profile)
 	for _, unit := range c.hw.Units() {
 		if err := c.hw.SetSourceTypes(ctx, unit, analog); err != nil {
 			return err

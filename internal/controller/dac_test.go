@@ -290,3 +290,72 @@ func TestLoadPreset_DigitalOnSourceWithoutDACRejected(t *testing.T) {
 		t.Errorf("source 2 input = %q after rejected preset", got)
 	}
 }
+
+// With an external sound card cabled to the RCA jacks of sources 1-3, a digital
+// stream there is heard through the preamp's analog input. Source 0 keeps its
+// internal DAC, and the onboard card keeps the internal inputs.
+func TestExternalUSBDAC_UsesAnalogInput(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		dac  *hardware.USBDAC
+		want [4]bool // analog
+	}{
+		{"external", &hardware.USBDAC{CardID: "Card"}, [4]bool{false, true, true, false}},
+		{"onboard", &hardware.USBDAC{CardID: "cmedia8chint", Onboard: true}, [4]bool{false, false, true, false}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := hardware.MockProfile()
+			p.USBDAC = tt.dac
+			hw := hardware.NewMock()
+			if err := hw.Init(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			store := config.NewMemStore()
+			st := stateWithDigitalStreams()
+			if err := store.Save(&st); err != nil {
+				t.Fatal(err)
+			}
+			ctrl, err := controller.New(hw, p, store, events.NewBus(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(ctrl.Shutdown)
+
+			// 0 and 1: digital streams. 2: its RCA jack. 3: nothing selected.
+			for src, id := range map[int]int{0: airplayID, 1: spotifyID, 2: models.RCAStream2} {
+				if _, appErr := ctrl.SetSource(context.Background(), src, models.SourceUpdate{Input: input(id)}); appErr != nil {
+					t.Fatalf("source %d: %v", src, appErr)
+				}
+			}
+			reg, err := hw.Read(context.Background(), 0, hardware.RegSrcAD)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for src, analog := range tt.want {
+				if got := reg&(1<<src) == 0; got != analog {
+					t.Errorf("source %d analog = %v, want %v (register %04b)", src, got, analog, reg)
+				}
+			}
+			if got := sourceByID(t, ctrl.State(), 1).DACOnRCA; got != !tt.dac.Onboard {
+				t.Errorf("source 1 dac_on_rca = %v", got)
+			}
+			if sourceByID(t, ctrl.State(), 0).DACOnRCA {
+				t.Error("source 0 never uses the RCA jack for its DAC")
+			}
+		})
+	}
+}
+
+// What was playing when the config was saved is not playing after a restart.
+func TestStartup_ForgetsStoredStreamInfo(t *testing.T) {
+	st := stateWithDigitalStreams()
+	for i := range st.Streams {
+		st.Streams[i].Info = models.StreamInfo{State: "playing", Track: "Old Song"}
+	}
+	ctrl, _ := newDACController(t, hardware.MockProfile(), st)
+	for _, s := range ctrl.State().Streams {
+		if s.Info.State == "playing" || s.Info.Track != "" {
+			t.Errorf("stream %d still reports %+v", s.ID, s.Info)
+		}
+	}
+}

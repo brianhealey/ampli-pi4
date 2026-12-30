@@ -3,7 +3,9 @@ package streams
 import (
 	"errors"
 	"fmt"
+	"os"
 	"sync"
+	"sync/atomic"
 )
 
 // MaxVSRC is the number of ALSA loopback virtual source slots.
@@ -73,8 +75,26 @@ func VirtualOutputPCM(vsrc int) (card string, device int) {
 	return loopbackCardIDs[vsrc%n], vsrc / n
 }
 
+// USBDACCardEnv names the environment variable that /etc/asound.conf reads to
+// find the USB sound card. Child processes inherit it from the daemon.
+const USBDACCardEnv = "AMPLIPI_USB_DAC"
+
+// externalUSBDAC selects the PCMs for an external card (see SetUSBDAC).
+var externalUSBDAC atomic.Bool
+
+// SetUSBDAC tells the players which ALSA card feeds sources 1-3 and whether it
+// is an external one cabled to the RCA jacks. Call before starting streams.
+func SetUSBDAC(cardID string, external bool) error {
+	externalUSBDAC.Store(external)
+	return os.Setenv(USBDACCardEnv, cardID)
+}
+
 // PhysicalOutputDevice returns the ALSA PCM name for a physical source.
-// Format: "ch{physSrc}" — ch0=HifiBerry, ch1-ch3=USB DAC channels.
+// ch0 = HiFiBerry; ch1-ch3 = the onboard USB DAC; xch1-xch3 = an external USB
+// card, which has its own channel order and level.
 func PhysicalOutputDevice(physSrc int) string {
+	if physSrc >= 1 && externalUSBDAC.Load() {
+		return fmt.Sprintf("xch%d", physSrc)
+	}
 	return fmt.Sprintf("ch%d", physSrc)
 }

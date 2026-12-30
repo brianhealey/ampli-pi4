@@ -14,8 +14,18 @@ type HardwareStatus struct {
 	Display         string             `json:"display"`
 	FirmwareVersion string             `json:"firmware_version"` // main unit, "Major.Minor-githash"
 	PhysicalOutputs []int              `json:"physical_outputs"`
+	USBDAC          *USBDACStatus      `json:"usb_dac,omitempty"` // card feeding sources 1-3; absent when none
 	Units           []UnitStatus       `json:"units"`
 	StreamSupport   []StreamCapability `json:"stream_support"`
+}
+
+// USBDACStatus describes the USB sound card that feeds sources 1-3.
+type USBDACStatus struct {
+	Name     string `json:"name"`
+	CardID   string `json:"card_id"`
+	USBID    string `json:"usb_id"`
+	Channels int    `json:"channels"`
+	Onboard  bool   `json:"onboard"` // false: external card cabled to the RCA jacks
 }
 
 // UnitStatus is the identity and live state of a single preamp unit.

@@ -60,6 +60,9 @@ func (s *AirPlayStream) Activate(ctx context.Context, vsrc int, configDir string
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		return cmd
 	})
+	// Failures are usually transient (network not up yet at boot, a service
+	// restarting): keep retrying, with the backoff capped, and never give up.
+	s.sup.retryForever = true
 
 	s.setInfo(models.StreamInfo{
 		Name:  s.name,

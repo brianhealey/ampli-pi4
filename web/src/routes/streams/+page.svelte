@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { amplipi } from '$lib/store.svelte';
-	import { api } from '$lib/api';
+	import { api, apiErrorMessage } from '$lib/api';
 	import type { Stream } from '$lib/types';
 
 	let showCreateDialog = $state(false);
@@ -17,6 +17,7 @@
 	// go-librespot accepts 96, 160 or 320 kbps. 320 needs Spotify Premium, so
 	// 160 stays the default rather than silently breaking free accounts.
 	let editStreamBitrate = $state(160);
+	let editStreamConfig = $state<Record<string, string>>({});
 
 	const streamTypes = [
 		{ value: 'spotify', label: 'Spotify Connect', icon: '🎵' },
@@ -56,7 +57,7 @@
 			newStreamBitrate = 160;
 		} catch (err) {
 			console.error('Failed to create stream:', err);
-			alert('Failed to create stream: ' + (err as Error).message);
+			alert('Failed to create stream: ' + apiErrorMessage(err));
 		}
 	}
 
@@ -82,6 +83,12 @@
 		editingStream = stream;
 		editStreamName = stream.name;
 		editStreamBitrate = (stream.config?.bitrate as number) ?? 160;
+		// The password is never shown; an empty box keeps the saved one.
+		editStreamConfig = {
+			url: (stream.config?.url as string) ?? '',
+			user: (stream.config?.user as string) ?? '',
+			password: ''
+		};
 	}
 
 	async function saveStreamEdit() {
@@ -91,13 +98,19 @@
 			const update: { name: string; config?: Record<string, unknown> } = { name: editStreamName };
 			if (isSpotify(editingStream)) {
 				update.config = { ...editingStream.config, bitrate: editStreamBitrate };
+			} else if (isRadio(editingStream.type)) {
+				update.config = { url: editStreamConfig.url.trim() };
+			} else if (editingStream.type === 'pandora') {
+				update.config = { user: editStreamConfig.user.trim() };
+				if (editStreamConfig.password) update.config.password = editStreamConfig.password;
 			}
 			await api.updateStream(editingStream.id, update);
 			editingStream = null;
 			editStreamName = '';
+			editStreamConfig = {};
 		} catch (err) {
 			console.error('Failed to update stream:', err);
-			alert('Failed to update stream: ' + (err as Error).message);
+			alert('Failed to update stream: ' + apiErrorMessage(err));
 		}
 	}
 
@@ -106,12 +119,23 @@
 		return stream.type === 'spotify' || stream.type === 'spotify_connect';
 	}
 
+	// RCA and Aux pass straight through the amp: there is nothing to control.
+	function isAnalog(type: string): boolean {
+		return type === 'rca' || type === 'aux';
+	}
+
+	function isRadio(type: string): boolean {
+		return type === 'internetradio' || type === 'internet_radio';
+	}
+
 	function getStreamIcon(type: string): string {
 		const icons: Record<string, string> = {
 			spotify: '🎵',
+			spotify_connect: '🎵',
 			airplay: '📡',
 			pandora: '🎙️',
 			internetradio: '📻',
+			internet_radio: '📻',
 			lms: '🔊',
 			dlna: '🌐',
 			bluetooth: '📱',
@@ -131,11 +155,61 @@
 				return 'text-yellow-600 dark:text-yellow-400';
 			case 'stopped':
 				return 'text-gray-600 dark:text-gray-400';
+			case 'error':
+				return 'font-medium text-red-600 dark:text-red-400';
 			default:
 				return 'text-gray-500 dark:text-gray-500';
 		}
 	}
 </script>
+
+<!-- Settings that depend on the stream type, shared by both dialogs -->
+{#snippet configFields(type: string, config: Record<string, string>, idPrefix: string, editing: boolean)}
+	{#if isRadio(type)}
+		<div class="mb-4">
+			<label for="{idPrefix}-url" class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
+				Stream URL
+			</label>
+			<input
+				id="{idPrefix}-url"
+				type="url"
+				bind:value={config.url}
+				placeholder="http://example.com/stream.mp3"
+				class="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-blue-500 focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+			/>
+		</div>
+	{:else if type === 'pandora'}
+		<div class="mb-4">
+			<label for="{idPrefix}-username" class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
+				Pandora email
+			</label>
+			<input
+				id="{idPrefix}-username"
+				type="email"
+				autocomplete="off"
+				bind:value={config.user}
+				class="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-blue-500 focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+			/>
+		</div>
+		<div class="mb-4">
+			<label for="{idPrefix}-password" class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
+				Pandora password
+			</label>
+			<input
+				id="{idPrefix}-password"
+				type="password"
+				autocomplete="new-password"
+				bind:value={config.password}
+				class="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-blue-500 focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+			/>
+			{#if editing}
+				<p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+					Leave empty to keep the saved password.
+				</p>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
 
 <div class="p-4 md:p-6">
 	<div class="mb-6 flex items-center justify-between">
@@ -209,9 +283,25 @@
 							<div class="mb-1 flex items-center justify-between">
 								<span class="text-xs font-medium text-gray-700 dark:text-gray-300">Status</span>
 								<span class="text-xs {getStatusColor(stream.info.state)}">
-									{stream.info.state}
+									{stream.info.state === 'error'
+										? 'not working'
+										: isAnalog(stream.type)
+											? 'always on'
+											: stream.info.state}
 								</span>
 							</div>
+						{/if}
+
+						{#if stream.info.error}
+							<p class="break-words text-xs text-red-600 dark:text-red-400">{stream.info.error}</p>
+							{#if stream.type === 'pandora' && !stream.config?.user}
+								<button
+									onclick={() => startEditStream(stream)}
+									class="mt-2 text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+								>
+									Add Pandora login
+								</button>
+							{/if}
 						{/if}
 
 						{#if stream.info.track}
@@ -234,7 +324,7 @@
 				{/if}
 
 				<!-- Playback controls -->
-				{#if stream.info?.state && ['playing', 'paused'].includes(stream.info.state)}
+				{#if !isAnalog(stream.type) && ['playing', 'paused'].includes(stream.info?.state ?? '')}
 					<div class="flex items-center justify-center gap-2">
 						<button
 							onclick={() => execCommand(stream.id, 'prev')}
@@ -244,7 +334,7 @@
 							⏮️
 						</button>
 
-						{#if stream.info.state === 'playing'}
+						{#if stream.info?.state === 'playing'}
 							<button
 								onclick={() => execCommand(stream.id, 'pause')}
 								class="rounded-lg bg-gray-100 p-3 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600"
@@ -371,20 +461,7 @@
 				</div>
 			{/if}
 
-			{#if newStreamType === 'internetradio'}
-				<div class="mb-4">
-					<label for="stream-url" class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-						Stream URL
-					</label>
-					<input
-						id="stream-url"
-						type="url"
-						bind:value={newStreamConfig.url}
-						placeholder="http://example.com/stream.mp3"
-						class="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-blue-500 focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-					/>
-				</div>
-			{/if}
+			{@render configFields(newStreamType, newStreamConfig, 'stream', false)}
 
 			<div class="flex gap-2">
 				<button
@@ -474,6 +551,8 @@
 					</p>
 				</div>
 			{/if}
+
+			{@render configFields(editingStream.type, editStreamConfig, 'edit-stream', true)}
 
 			{#if editingStream.type === 'rca'}
 				<p class="mb-4 text-sm text-gray-600 dark:text-gray-400">

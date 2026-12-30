@@ -43,6 +43,18 @@
 		return source.has_dac === false && isDigital(stream);
 	}
 
+	// With an external sound card on the RCA jack, that jack has no other input.
+	function rcaTaken(source: Source, stream: Stream): boolean {
+		return source.dac_on_rca === true && stream.type === 'rca';
+	}
+
+	// Why the selected stream is not working, if it reports a problem.
+	function inputProblem(source: Source): string {
+		if (!source.input?.startsWith('stream=')) return '';
+		const info = amplipi.getStream(parseInt(source.input.substring(7)))?.info;
+		return info?.state === 'error' ? info.error || 'This stream is not working' : '';
+	}
+
 	const dacSourceNames = $derived(
 		amplipi.sources
 			.filter((s) => s.has_dac !== false)
@@ -236,10 +248,12 @@
 					>
 						<option value="">None</option>
 						{#each streamsFor(source.id) as stream (stream.id)}
-							<option value="stream={stream.id}" disabled={digitalBlocked(source, stream)}>
+							<option value="stream={stream.id}" disabled={digitalBlocked(source, stream) || rcaTaken(source, stream)}>
 								{stream.name}{stream.type === 'rca' && stream.config?.index !== undefined
 									? ` (RCA ${(stream.config.index as number) + 1})`
-									: ''}{digitalBlocked(source, stream) ? ' (needs a DAC)' : ''}
+									: ''}{digitalBlocked(source, stream) ? ' (needs a DAC)' : ''}{rcaTaken(source, stream)
+									? ' (in use by the USB sound card)'
+									: ''}
 							</option>
 						{/each}
 					</select>
@@ -247,6 +261,16 @@
 						<p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
 							No DAC on this source: only its RCA input plays here. Digital streams can play
 							on {dacSourceNames || 'no source on this unit'}.
+						</p>
+					{/if}
+					{#if source.dac_on_rca}
+						<p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+							Plays through the USB sound card connected to RCA input {source.id + 1}.
+						</p>
+					{/if}
+					{#if inputProblem(source)}
+						<p class="mt-1 break-words text-xs text-red-600 dark:text-red-400" role="status">
+							Not working: {inputProblem(source)}
 						</p>
 					{/if}
 					{#if inputErrors[source.id]}

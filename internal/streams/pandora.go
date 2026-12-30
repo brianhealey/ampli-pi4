@@ -70,6 +70,12 @@ func NewPandoraStream(name, username, password, station string, onChange func(mo
 func (s *PandoraStream) Activate(ctx context.Context, vsrc int, configDir string) error {
 	slog.Info("pandora: activating", "username", s.username)
 
+	// pianobar cannot run without a login: it would exit at once, every time.
+	if s.username == "" || s.password == "" {
+		s.setInfo(models.StreamInfo{Name: "Pandora", State: StateError, Error: "No Pandora login saved"})
+		return s.activateBase(ctx, vsrc, configDir)
+	}
+
 	// Create pianobar config directory inside configDir
 	pianobarDir := filepath.Join(configDir, ".config", "pianobar")
 	if err := os.MkdirAll(pianobarDir, 0755); err != nil {

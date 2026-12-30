@@ -79,6 +79,9 @@ func (s *SpotifyStream) Activate(ctx context.Context, vsrc int, configDir string
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		return cmd
 	})
+	// Failures are usually transient (network not up yet at boot, a service
+	// restarting): keep retrying, with the backoff capped, and never give up.
+	s.sup.retryForever = true
 
 	s.setInfo(models.StreamInfo{
 		Name:  s.name,
@@ -196,6 +199,11 @@ func (s *SpotifyStream) pollMetadata(ctx context.Context) {
 		case <-ticker.C:
 			info := s.fetchStatus(ctx)
 			if info == nil {
+				// The player is gone or has no session: whatever was
+				// playing is not playing any more.
+				if st := s.getInfo().State; st == "playing" || st == "paused" {
+					s.reportInfo(models.StreamInfo{Name: s.name, State: "stopped"})
+				}
 				continue
 			}
 			s.setInfo(*info)
